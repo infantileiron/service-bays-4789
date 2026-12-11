@@ -1,12 +1,14 @@
-from app import deltas, feedback, inventory, journal, observability, policies, release_checks, releases
+from app import deltas, feedback, inventory, journal, observability, policies, release_checks, releases, rehearsals
 from app.access import Actor
 from app.db import Store
 from app.domain.contracts import COMMANDS, DEMOS, OTHER_POLICY, POLICY, PROFILE, RECORDS
+from app.domain.rehearsal import DEFAULT_PHONE_CAPACITY, recommend, run_rehearsal
 from app.errors import BusinessError
 from app.jsoncodec import integer, object_value
 import platform
 from app.mutations import operate
 from app.search import live_search
+from time import perf_counter
 
 
 class CatalogService:
@@ -104,6 +106,46 @@ class CatalogService:
                                {"result": {name: item for name, item in output.items() if name != "response"}})
                 return output
             return journal.once(db, actor.name, key, action, body, apply)
+
+    def rehearsal(self, actor, payload):
+        actor.require("preview")
+        payload = object_value(payload)
+        phone_capacity = integer(payload.get("phone_capacity", DEFAULT_PHONE_CAPACITY),
+                                 "phone_capacity", 0, 100000)
+        started = perf_counter()
+        with self.store.transaction(write=True) as db:
+            release = rehearsals.current_snapshot(db)
+            records = [body for _, _, body in releases.checked_snapshot(db, release)]
+            try:
+                report = run_rehearsal(payload, records)
+            except (ValueError, TypeError, KeyError, OverflowError) as error:
+                raise BusinessError(str(error)[:300]) from error
+            rehearsal_id = rehearsals.save_rehearsal(db, release, report)
+        elapsed_ms = (perf_counter() - started) * 1000
+        return {"rehearsal_id": rehearsal_id, "generation": release["generation"],
+                "snapshot": release["checksum"], "elapsed_ms": round(elapsed_ms, 3),
+                "recommendation": recommend(report, phone_capacity), **report}
+
+    def activate_table(self, actor, body, key):
+        actor.require("publish")
+        body = object_value(body)
+        if body.get("idempotency_key") is None:
+            body = {**body, "idempotency_key": key}
+        with self.store.transaction(write=True) as db:
+            def apply():
+                result = rehearsals.activate(db, actor.name, body)
+                current = releases.active(db)
+                journal.append(db, actor.name, "activate_table",
+                               current["generation"] if current else None,
+                               {"table": result["active_table"], "phone_checks": result["phone_checks"],
+                                "rehearsal_id": result["rehearsal_id"]})
+                return result
+            return journal.once(db, actor.name, key, "activate_table", body, apply)
+
+    def schedule(self, actor):
+        actor.require("search")
+        with self.store.transaction() as db:
+            return rehearsals.active_decision(db)
 
     def demo(self):
         self.seed()

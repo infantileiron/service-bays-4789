@@ -1,4 +1,4 @@
-VERSION = 1
+VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -79,4 +79,25 @@ CREATE TABLE IF NOT EXISTS responses (
 CREATE INDEX IF NOT EXISTS changes_by_document ON changes(document_id, change_no DESC);
 CREATE INDEX IF NOT EXISTS impression_actor ON impressions(actor, generation);
 CREATE INDEX IF NOT EXISTS journal_generation ON journal(generation, event DESC);
+CREATE TABLE IF NOT EXISTS rehearsals (
+    rehearsal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    generation INTEGER NOT NULL,
+    snapshot_checksum TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    hits INTEGER NOT NULL,
+    pending_width INTEGER NOT NULL,
+    non_hits INTEGER NOT NULL,
+    report TEXT NOT NULL,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS schedule_decisions (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    rehearsal_id INTEGER NOT NULL REFERENCES rehearsals(rehearsal_id),
+    table_name TEXT NOT NULL CHECK(table_name IN ('old','new')),
+    phone_checks INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """

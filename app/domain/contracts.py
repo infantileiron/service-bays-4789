@@ -22,3 +22,15 @@ DEMOS = [(MAIN, "BAY-17"), ({**MAIN, "width_cm": 345}, None), ({**MAIN, "text": 
 COMMANDS = {"book_maintenance": "复核当前报价与重叠约束并排入实时工位。",
             "confirm_outage": "确认工位停用，移出与停用时段相交的派工。"}
 PUBLISHER_COMMANDS = {"confirm_outage"}
+
+
+def story_rehearsal_payload():
+    """题述 90 张试车单：60 张排进预期泊位，15 张太宽进不去，15 张预计无位且漏填车宽。"""
+    sheets = []
+    for index in range(1, 61):
+        sheets.append({"sheet_id": f"SHEET-{index:03d}", "preferred": "BAY-17", "width_cm": 310})
+    for index in range(61, 76):
+        sheets.append({"sheet_id": f"SHEET-{index:03d}", "preferred": "BAY-17", "width_cm": 345})
+    for index in range(76, 91):
+        sheets.append({"sheet_id": f"SHEET-{index:03d}", "preferred": "无位"})
+    return {"sheets": sheets}

@@ -51,11 +51,17 @@ def command_handler(args, service, actor):
         return {"events": service.events(actor, args.after)}
     if command == "measurements":
         return service.measurements(actor, args.generation)
+    if command == "schedule":
+        return service.schedule(actor)
     body = input_file(args.input)
     if command == "search":
         return service.search(actor, body, args.observe)
     if command == "preview":
         return service.preview(actor, body)
+    if command == "rehearsal":
+        return service.rehearsal(actor, body)
+    if command == "activate":
+        return service.activate_table(actor, body, args.key)
     if command == "feedback":
         return service.add_feedback(actor, body)
     return service.edit(actor, command, body, args.key)

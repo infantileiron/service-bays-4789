@@ -117,6 +117,29 @@
         "tests/test_domain.py::ServiceBayTests.test_noninteger_shift_is_rejected",
         "tests/test_domain.py::ServiceBayTests.test_malformed_shared_booking_closes_affected_hoist"
       ]
+    },
+    {
+      "name": "试车单预演与班表启用",
+      "paths": [
+        "app/rehearsals.py",
+        "app/domain/rehearsal.py"
+      ],
+      "tests": [
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_story_90_sheets_reports_60_hits_and_15_pending_not_90",
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_missing_width_is_always_pending_and_not_a_hit",
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_supplied_narrow_width_places_but_mismatch_is_not_a_hit",
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_too_wide_for_preferred_lands_elsewhere_or_nowhere_without_hit",
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_recommendation_prefers_new_table_when_duty_room_absorbs_calls",
+        "tests/test_rehearsal.py::RehearsalDomainTests.test_phone_checks_follow_the_chosen_table",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_rehearsal_reports_accurate_hits_and_pending",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_activate_new_table_records_15_phone_checks",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_retry_after_disconnect_does_not_add_a_second_switch",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_concurrent_identical_activations_switch_only_once",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_outage_before_activation_invalidates_rehearsal_even_if_hits_unchanged",
+        "tests/test_rehearsal_service.py::RehearsalServiceTests.test_five_dispatchers_concurrent_rehearsal_p95_under_120ms",
+        "tests/test_entry_points.py::RehearsalHttpTests.test_rehearsal_activation_and_schedule_over_http",
+        "tests/test_entry_points.py::RehearsalHttpTests.test_five_dispatchers_http_p95_under_120ms"
+      ]
     }
   ],
   "pitfalls": [
@@ -155,6 +178,22 @@
     {
       "risk": "游标翻页期间的新变化打乱当前批次复核",
       "test": "tests/test_deltas.py::DeltaTests.test_page_bounds_do_not_move_with_new_writes"
+    },
+    {
+      "risk": "把漏填车宽或补宽后实际排入的单误算成命中，虚增命中张数（题述误报 90 命中）",
+      "test": "tests/test_rehearsal.py::RehearsalDomainTests.test_story_90_sheets_reports_60_hits_and_15_pending_not_90"
+    },
+    {
+      "risk": "泊位停用后仍凭旧预演启用新表，即使命中张数没变",
+      "test": "tests/test_rehearsal_service.py::RehearsalServiceTests.test_outage_before_activation_invalidates_rehearsal_even_if_hits_unchanged"
+    },
+    {
+      "risk": "断线重试或并发启用重复换表，值班室查不到实际班表与核位车数",
+      "test": "tests/test_rehearsal_service.py::RehearsalServiceTests.test_retry_after_disconnect_does_not_add_a_second_switch"
+    },
+    {
+      "risk": "预演在只读事务里写库，WAL 下并发读升级写锁导致大面积 503",
+      "test": "tests/test_rehearsal_service.py::RehearsalServiceTests.test_five_dispatchers_concurrent_rehearsal_p95_under_120ms"
     }
   ]
 }

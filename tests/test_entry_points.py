@@ -2,10 +2,12 @@ import http.client
 import json
 import subprocess
 import sys
-from threading import Thread
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Thread
+from time import perf_counter
 
 from app.access import Actor
-from app.domain.contracts import DEMOS, PROFILE
+from app.domain.contracts import DEMOS, PROFILE, story_rehearsal_payload
 from app.http_api import create_server
 from tests.support import CatalogCase, VIEWER, nonempty_example
 
@@ -72,6 +74,76 @@ class HttpTests(CatalogCase):
         self.assertEqual(status, 400)
         status, _, _ = self.request("GET", "/v1/audit?after=1&after=2", PUBLISH_TOKEN)
         self.assertEqual(status, 400)
+
+
+class RehearsalHttpTests(CatalogCase):
+    def setUp(self):
+        super().setUp()
+        tokens = {VIEW_TOKEN: VIEWER, EDIT_TOKEN: Actor("http-editor", "editor"),
+                  PUBLISH_TOKEN: Actor("http-publisher", "publisher")}
+        self.server = create_server(("127.0.0.1", 0), self.catalog, tokens)
+        self.thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.seed()
+        self.payload = story_rehearsal_payload()
+
+    def close_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(2)
+
+    def call(self, verb, path, token, body=None, key=None):
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        client = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            client.request(verb, path, json.dumps(body) if body is not None else None, headers)
+            response = client.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            client.close()
+
+    def test_rehearsal_activation_and_schedule_over_http(self):
+        status, _ = self.call("POST", "/v1/rehearsals", VIEW_TOKEN, self.payload)
+        self.assertEqual(status, 403)
+        status, report = self.call("POST", "/v1/rehearsals", EDIT_TOKEN, self.payload)
+        self.assertEqual(status, 200)
+        self.assertEqual((report["hits"], report["pending_width"]), (60, 15))
+        self.assertEqual(report["recommendation"]["table"], "new")
+        body = {"rehearsal_id": report["rehearsal_id"], "table": "new"}
+        status, _ = self.call("POST", "/v1/schedule/activate", EDIT_TOKEN, body, "key-1")
+        self.assertEqual(status, 403)
+        status, activated = self.call("POST", "/v1/schedule/activate", PUBLISH_TOKEN, body, "key-1")
+        self.assertEqual(status, 200)
+        self.assertEqual((activated["active_table"], activated["phone_checks"]), ("new", 15))
+        # 原单重试：同键回读，不产生第二次换表。
+        status, replayed = self.call("POST", "/v1/schedule/activate", PUBLISH_TOKEN, body, "key-1")
+        self.assertEqual(status, 200)
+        self.assertEqual(replayed, activated)
+        status, decision = self.call("GET", "/v1/schedule", VIEW_TOKEN)
+        self.assertEqual(status, 200)
+        self.assertEqual(decision["active_table"], "new")
+
+    def test_five_dispatchers_http_p95_under_120ms(self):
+        gate = Barrier(5)
+
+        def dispatch(_):
+            gate.wait(timeout=5)
+            timings = []
+            for _ in range(18):
+                start = perf_counter()
+                status, _ = self.call("POST", "/v1/rehearsals", EDIT_TOKEN, self.payload)
+                timings.append(perf_counter() - start)
+                self.assertEqual(status, 200)
+            return timings
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            batches = list(pool.map(dispatch, range(5)))
+        ordered = sorted(value for batch in batches for value in batch)
+        self.assertEqual(len(ordered), 90)
+        self.assertLess(ordered[round(0.95 * len(ordered)) - 1], 0.12)
 
 
 class CliTests(CatalogCase):
